@@ -25,6 +25,7 @@
 #   codex        -- Copy custom agent TOML files to ~/.codex/agents/
 #   osaurus      -- Copy skills to ~/.osaurus/skills/
 #   hermes       -- Copy lazy-router plugin to ~/.hermes/plugins/ and enable it
+#   trae         -- Copy skills to ~/.trae/skills/ (user-wide) or .trae/skills/ (project)
 #   all          -- Install for all detected tools (default)
 #
 # Selection (compose freely; empty = everything):
@@ -128,7 +129,7 @@ INTEGRATIONS="$REPO_ROOT/integrations"
 # shellcheck source=lib.sh
 . "$SCRIPT_DIR/lib.sh"
 
-ALL_TOOLS=(claude-code copilot antigravity gemini-cli opencode openclaw cursor aider windsurf qwen kimi codex osaurus hermes)
+ALL_TOOLS=(claude-code copilot antigravity gemini-cli opencode openclaw cursor aider windsurf qwen kimi codex osaurus hermes trae)
 
 # Directories scanned for installable agents. Intentionally includes strategy/
 # (its frontmatter-less NEXUS docs are filtered out by is_agent_file at scan time);
@@ -373,8 +374,9 @@ detect_windsurf()     { command -v windsurf >/dev/null 2>&1 || [[ -d "${HOME}/.c
 detect_qwen()         { command -v qwen >/dev/null 2>&1 || [[ -d "${HOME}/.qwen" ]]; }
 detect_kimi()         { command -v kimi >/dev/null 2>&1; }
 detect_codex()        { command -v codex >/dev/null 2>&1 || [[ -d "${HOME}/.codex" ]]; }
-detect_osaurus()      { command -v osaurus >/dev/null 2>&1 || [[ -d "${HOME}/.osaurus" ]]; }
+detect_osaurus()      { command -v osaurus >/dev/null 2>&1 || [[ -d "${HOME}/.saurus" ]]; }
 detect_hermes()       { command -v hermes >/dev/null 2>&1 || [[ -d "${HERMES_HOME:-${HOME}/.hermes}" ]]; }
+detect_trae()         { command -v trae >/dev/null 2>&1 || [[ -d "${HOME}/.trae" ]]; }
 
 is_detected() {
   case "$1" in
@@ -392,6 +394,7 @@ is_detected() {
     codex)       detect_codex       ;;
     osaurus)     detect_osaurus     ;;
     hermes)      detect_hermes      ;;
+    trae)        detect_trae        ;;
     *)           return 1 ;;
   esac
 }
@@ -413,6 +416,7 @@ tool_label() {
     codex)       printf "%-14s  %s" "Codex"        "(~/.codex/agents)"       ;;
     osaurus)     printf "%-14s  %s" "Osaurus"      "(~/.osaurus/skills)"     ;;
     hermes)      printf "%-14s  %s" "Hermes"       "(~/.hermes/plugins)"     ;;
+    trae)        printf "%-14s  %s" "TRAE"         "(~/.trae/skills)"        ;;
   esac
 }
 
@@ -752,6 +756,23 @@ install_osaurus() {
   ok "Osaurus: $count skills -> $dest"
 }
 
+install_trae() {
+  local src="$INTEGRATIONS/trae/skills"
+  local dest; dest="$(resolve_dest trae "${HOME}/.trae/skills")"
+  local count=0
+  [[ -d "$src" ]] || { err "integrations/trae/skills missing. Run convert.sh --tool trae first."; return 1; }
+  mkdir -p "$dest"
+  local d
+  while IFS= read -r -d '' d; do
+    local name; name="$(basename "$d")"
+    slug_allowed "$name" || continue
+    mkdir -p "$dest/$name"
+    install_file "$d/SKILL.md" "$dest/$name/SKILL.md"
+    incr count
+  done < <(find "$src" -mindepth 1 -maxdepth 1 -type d -print0)
+  ok "TRAE: $count skills -> $dest"
+}
+
 install_gemini_cli() {
   local src="$INTEGRATIONS/gemini-cli/agents"
   local dest; dest="$(resolve_dest gemini-cli "${HOME}/.gemini/agents")"
@@ -800,7 +821,7 @@ install_openclaw() {
   [[ -d "$src" ]] || { err "integrations/openclaw missing. Run convert.sh first."; return 1; }
   mkdir -p "$dest"
   if command -v openclaw >/dev/null 2>&1; then
-    existing_agents=$'\n'"$(openclaw agents list --json 2>/dev/null | sed -n 's/^[[:space:]]*\"id\": \"\\([^\"]*\\)\".*/\\1/p')"$'\n'
+    existing_agents=$'\n'"$(openclaw agents list --json 2>/dev/null | sed -n 's/^[[:space:]]*"id": "\([^"]*\)".*/\1/p')"$'\n'
   fi
   local d
   while IFS= read -r -d '' d; do
@@ -1074,6 +1095,7 @@ install_tool() {
     codex)       install_codex       ;;
     osaurus)     install_osaurus     ;;
     hermes)      install_hermes      ;;
+    trae)        install_trae        ;;
   esac
 }
 
@@ -1103,7 +1125,8 @@ main() {
         local _a
         IFS=',' read -ra _ags <<< "${2:?'--agent requires a value'}"
         for _a in "${_ags[@]}"; do
-          _a="$(printf '%s' "$_a" | xargs)"; [[ -n "$_a" ]] && FILTER_AGENTS+=("$_a")
+          _a="$(printf '%s' "$_a" | xargs)"; [[ -z "$_a" ]] && continue
+          FILTER_AGENTS+=("$_a")
         done
         interactive_mode="no"; shift 2 ;;
       --agents-file)     AGENTS_FILE="${2:?'--agents-file requires a value'}"; interactive_mode="no"; shift 2 ;;
@@ -1181,8 +1204,8 @@ main() {
     printf "\n"; header "The Agency -- Dry run (nothing written)"
     printf "  Tools:   %s\n" "${SELECTED_TOOLS[*]}"
     if $SELECTION_ACTIVE; then
-      [[ ${#FILTER_DIVISIONS[@]} -gt 0 ]] && printf "  Teams:   %s\n" "${FILTER_DIVISIONS[*]}"
-      [[ ${#FILTER_AGENTS[@]} -gt 0 ]]    && printf "  Agents:  %s\n" "${FILTER_AGENTS[*]}"
+      [[ ${#FILTER_DIVISIONS[@]} -gt 0 ]] && printf "  Teams:   %s\n" "${FILTER_DIVISIONS[@]}"
+      [[ ${#FILTER_AGENTS[@]} -gt 0 ]]    && printf "  Agents:  %s\n" "${FILTER_AGENTS[@]}"
       [[ -n "$AGENTS_FILE" ]]             && printf "  File:    %s\n" "$AGENTS_FILE"
     else
       printf "  Teams:   all (%s)\n" "${#ALL_DIVISIONS[@]}"
@@ -1213,7 +1236,7 @@ main() {
   local n_selected=${#SELECTED_TOOLS[@]}
   printf "  Installing: %s\n" "${SELECTED_TOOLS[*]}"
   if $SELECTION_ACTIVE; then
-    [[ ${#FILTER_DIVISIONS[@]} -gt 0 ]] && printf "  Teams:      %s\n" "${FILTER_DIVISIONS[*]}"
+    [[ ${#FILTER_DIVISIONS[@]} -gt 0 ]] && printf "  Teams:      %s\n" "${FILTER_DIVISIONS[@]}"
     printf "  Agents:     %s of %s\n" "$(selected_agent_count)" "$(selected_agent_count_all)"
   fi
   $USE_LINK && printf "  Mode:       ${C_CYAN}symlink${C_RESET} (--link)\n"
